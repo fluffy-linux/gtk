@@ -18,6 +18,7 @@
 
 #include "config.h"
 
+#include <glob.h>
 #include <string.h>
 
 #include "gtkmodules.h"
@@ -56,6 +57,9 @@ get_module_path (void)
   const gchar *exe_prefix;
   gchar *module_path;
   gchar *default_dir;
+#ifdef GTK_MODULE_DIRS
+  glob_t packages;
+#endif
   static gchar **result = NULL;
 
   if (result)
@@ -77,6 +81,21 @@ get_module_path (void)
 				default_dir, NULL);
 
   g_free (default_dir);
+
+#ifdef GTK_MODULE_DIRS
+  /* Then the build's list, in which an element can have `*` for a component:
+   * the directory of every package. */
+  if (exe_prefix == NULL && glob (GTK_MODULE_DIRS, GLOB_PATHS, NULL, &packages) == 0)
+    {
+      gchar *own = module_path;
+      gchar *others = g_strjoinv (G_SEARCHPATH_SEPARATOR_S, packages.gl_pathv);
+
+      module_path = g_strconcat (own, G_SEARCHPATH_SEPARATOR_S, others, NULL);
+      g_free (others);
+      g_free (own);
+      globfree (&packages);
+    }
+#endif
 
   result = gtk_split_file_list (module_path);
   g_free (module_path);
