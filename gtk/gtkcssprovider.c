@@ -2139,11 +2139,15 @@ _gtk_css_provider_load_named (GtkCssProvider *provider,
   else
     resource_path = g_strdup_printf ("/org/gtk/libgtk/theme/%s/gtk.css", name);
 
-  /* A resource can't change, unlike a theme's files: the built-in theme that
-   * is loaded already isn't loaded again.  Every setting of the theme comes
-   * here, also one to the value that it has.
+  /* The built-in theme that is loaded already isn't loaded again: every
+   * setting of the theme comes here, also one to the value that it has, and
+   * a resource doesn't change, unlike a theme's files.  (Where one does, by
+   * G_RESOURCE_OVERLAYS or a program's own, load another theme and it again.)
+   * The inspector sets the theme to what it is to have it parsed with
+   * sections: with those, it is loaded every time.
    */
-  if (g_strcmp0 (resource_path, provider->priv->theme_resource) == 0)
+  if (!gtk_keep_css_sections &&
+      g_strcmp0 (resource_path, provider->priv->theme_resource) == 0)
     {
       g_free (resource_path);
       return;
@@ -2158,8 +2162,13 @@ _gtk_css_provider_load_named (GtkCssProvider *provider,
     {
       gtk_css_provider_load_from_resource (provider, resource_path);
 
-      /* Only set this after load, as load_from_resource will clear it */
-      provider->priv->theme_resource = resource_path;
+      /* Only set this after load, as load_from_resource will clear it; and
+       * not when a handler of the change it told of has loaded another theme
+       */
+      if (provider->priv->theme_resource == NULL && provider->priv->path == NULL)
+        provider->priv->theme_resource = resource_path;
+      else
+        g_free (resource_path);
       return;
     }
   g_free (resource_path);

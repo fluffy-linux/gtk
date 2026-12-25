@@ -62,15 +62,14 @@ test_section_load_nonexisting_file (void)
   g_object_unref (provider);
 }
 
-/* Where the theme sets a window's color.  A theme that is loaded again has
- * new sections, and the caller's references keep the old ones' addresses.
+/* A window's style, by a context of its own: "changed" comes once for each
+ * load of the theme.
  */
-static GtkCssSection *
-get_theme_section (void)
+static GtkStyleContext *
+get_window_context (void)
 {
   GtkStyleContext *context;
   GtkWidgetPath *path;
-  GtkCssSection *section;
 
   path = gtk_widget_path_new ();
   gtk_widget_path_append_type (path, GTK_TYPE_WINDOW);
@@ -79,58 +78,121 @@ get_theme_section (void)
 
   context = gtk_style_context_new ();
   gtk_style_context_set_path (context, path);
-  section = gtk_style_context_get_section (context, "color");
-  g_assert_nonnull (section);
-  gtk_css_section_ref (section);
-
-  g_object_unref (context);
   gtk_widget_path_unref (path);
 
-  return section;
+  return context;
+}
+
+static gboolean
+is_dark (GtkStyleContext *context)
+{
+  GdkRGBA color;
+
+  g_assert_true (gtk_style_context_lookup_color (context, "theme_bg_color", &color));
+
+  return color.red < 0.5;
+}
+
+static void
+count_load (GtkStyleContext *context,
+            guint           *loads)
+{
+  (*loads)++;
 }
 
 static void
 test_builtin_theme_loaded_once (void)
 {
   GtkSettings *settings = gtk_settings_get_default ();
-  GtkCssSection *light, *same, *dark, *light_again;
+  GtkStyleContext *context;
+  guint loads = 0;
 
   g_object_set (settings,
                 "gtk-theme-name", "Adwaita",
                 "gtk-application-prefer-dark-theme", FALSE,
                 NULL);
-  light = get_theme_section ();
+  context = get_window_context ();
+  g_signal_connect (context, "changed", G_CALLBACK (count_load), &loads);
+  g_assert_false (is_dark (context));
 
   /* the same values once more: the theme stays */
   g_object_set (settings,
                 "gtk-theme-name", "Adwaita",
                 "gtk-application-prefer-dark-theme", FALSE,
                 NULL);
-  same = get_theme_section ();
-  g_assert_true (same == light);
+  g_assert_cmpuint (loads, ==, 0);
+  g_assert_false (is_dark (context));
 
   /* the other variant, and back */
   g_object_set (settings, "gtk-application-prefer-dark-theme", TRUE, NULL);
-  dark = get_theme_section ();
-  g_assert_true (dark != light);
+  g_assert_cmpuint (loads, ==, 1);
+  g_assert_true (is_dark (context));
 
   g_object_set (settings, "gtk-application-prefer-dark-theme", FALSE, NULL);
-  light_again = get_theme_section ();
-  g_assert_true (light_again != light);
-  g_assert_true (light_again != dark);
+  g_assert_cmpuint (loads, ==, 2);
+  g_assert_false (is_dark (context));
 
-  gtk_css_section_unref (light_again);
-  gtk_css_section_unref (dark);
-  gtk_css_section_unref (same);
-  gtk_css_section_unref (light);
+  g_object_unref (context);
+}
+
+static void
+prefer_dark (GtkStyleContext *context,
+             gpointer         data)
+{
+  g_signal_handlers_disconnect_by_func (context, prefer_dark, data);
+  g_object_set (gtk_settings_get_default (), "gtk-application-prefer-dark-theme", TRUE, NULL);
+}
+
+static void
+test_builtin_theme_changed_in_load (void)
+{
+  GtkSettings *settings = gtk_settings_get_default ();
+  GtkStyleContext *context;
+
+  g_object_set (settings,
+                "gtk-theme-name", "HighContrast",
+                "gtk-application-prefer-dark-theme", FALSE,
+                NULL);
+  context = get_window_context ();
+
+  /* the light variant is loaded, and within that the dark one */
+  g_signal_connect (context, "changed", G_CALLBACK (prefer_dark), NULL);
+  g_object_set (settings, "gtk-theme-name", "Adwaita", NULL);
+  g_assert_true (is_dark (context));
+
+  g_object_set (settings, "gtk-application-prefer-dark-theme", FALSE, NULL);
+  g_assert_false (is_dark (context));
+
+  g_object_unref (context);
+}
+
+/* The inspector shows where the theme sets a value.  It has GTK keep that,
+ * for good: the last test.
+ */
+static void
+test_builtin_theme_inspected (void)
+{
+  GtkStyleContext *context;
+
+  context = get_window_context ();
+  g_assert_null (gtk_style_context_get_section (context, "color"));
+  g_object_unref (context);
+
+  gtk_window_set_interactive_debugging (TRUE);
+
+  /* (another context: one that has a style keeps it, for the new one looks
+   * the same)
+   */
+  context = get_window_context ();
+  g_assert_nonnull (gtk_style_context_get_section (context, "color"));
+  g_object_unref (context);
+
+  gtk_window_set_interactive_debugging (FALSE);
 }
 
 int
 main (int argc, char *argv[])
 {
-  /* for the sections of test_builtin_theme_loaded_once() */
-  g_setenv ("GTK_CSS_DEBUG", "1", TRUE);
-
   gtk_init (NULL, NULL);
   g_test_init (&argc, &argv, NULL);
 
@@ -138,6 +200,8 @@ main (int argc, char *argv[])
   g_test_add_func ("/cssprovider/section-in-style-property", test_section_in_style_property);
   g_test_add_func ("/cssprovider/load-nonexisting-file", test_section_load_nonexisting_file);
   g_test_add_func ("/cssprovider/builtin-theme-loaded-once", test_builtin_theme_loaded_once);
+  g_test_add_func ("/cssprovider/builtin-theme-changed-in-load", test_builtin_theme_changed_in_load);
+  g_test_add_func ("/cssprovider/builtin-theme-inspected", test_builtin_theme_inspected);
 
   return g_test_run ();
 }
