@@ -347,19 +347,28 @@ gtk_settings_init (GtkSettings *settings)
     gtk_settings_load_from_key_file (settings, path, GTK_SETTINGS_SOURCE_DEFAULT);
   g_free (path);
 
+  /* The last file read has the last word, and the first of these directories
+   * is the most important: every package's before the administrator's two,
+   * /etc/gtk-3.0 and the first, /etc/xdg.
+   */
+  config_dirs = g_get_system_config_dirs ();
+  for (i = g_strv_length ((gchar **) config_dirs); i > 1; i--)
+    {
+      path = g_build_filename (config_dirs[i - 1], "gtk-3.0", "settings.ini", NULL);
+      if (g_file_test (path, G_FILE_TEST_EXISTS))
+        gtk_settings_load_from_key_file (settings, path, GTK_SETTINGS_SOURCE_DEFAULT);
+      g_free (path);
+    }
+
   path = g_build_filename (_gtk_get_sysconfdir (), "gtk-3.0", "settings.ini", NULL);
   if (g_file_test (path, G_FILE_TEST_EXISTS))
     gtk_settings_load_from_key_file (settings, path, GTK_SETTINGS_SOURCE_DEFAULT);
   g_free (path);
 
-  config_dirs = g_get_system_config_dirs ();
-  for (i = 0; config_dirs[i] != NULL; i++)
-    {
-      path = g_build_filename (config_dirs[i], "gtk-3.0", "settings.ini", NULL);
-      if (g_file_test (path, G_FILE_TEST_EXISTS))
-        gtk_settings_load_from_key_file (settings, path, GTK_SETTINGS_SOURCE_DEFAULT);
-      g_free (path);
-    }
+  path = g_build_filename (config_dirs[0], "gtk-3.0", "settings.ini", NULL);
+  if (g_file_test (path, G_FILE_TEST_EXISTS))
+    gtk_settings_load_from_key_file (settings, path, GTK_SETTINGS_SOURCE_DEFAULT);
+  g_free (path);
 
   path = g_build_filename (g_get_user_config_dir (), "gtk-3.0", "settings.ini", NULL);
   if (g_file_test (path, G_FILE_TEST_EXISTS))
