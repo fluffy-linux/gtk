@@ -54,6 +54,9 @@ struct _GtkIconCache {
   gchar *buffer;
 
   guint32 last_chain_offset;
+
+  /* the names of the directories, in buffer, and their indices + 1 */
+  GHashTable *directories;
 };
 
 GtkIconCache *
@@ -74,6 +77,8 @@ _gtk_icon_cache_unref (GtkIconCache *cache)
 
       if (cache->map)
 	g_mapped_file_unref (cache->map);
+      if (cache->directories)
+	g_hash_table_destroy (cache->directories);
       g_free (cache);
     }
 }
@@ -184,23 +189,23 @@ static gint
 get_directory_index (GtkIconCache *cache,
 		     const gchar *directory)
 {
-  guint32 dir_list_offset;
-  gint n_dirs;
-  gint i;
-  
-  dir_list_offset = GET_UINT32 (cache->buffer, 8);
-
-  n_dirs = GET_UINT32 (cache->buffer, dir_list_offset);
-
-  for (i = 0; i < n_dirs; i++)
+  if (cache->directories == NULL)
     {
-      guint32 name_offset = GET_UINT32 (cache->buffer, dir_list_offset + 4 + 4 * i);
-      gchar *name = cache->buffer + name_offset;
-      if (strcmp (name, directory) == 0)
-	return i;
+      guint32 dir_list_offset = GET_UINT32 (cache->buffer, 8);
+      gint n_dirs = GET_UINT32 (cache->buffer, dir_list_offset);
+      gint i;
+
+      cache->directories = g_hash_table_new (g_str_hash, g_str_equal);
+      /* (From the end: of two alike the first counts.) */
+      for (i = n_dirs - 1; i >= 0; i--)
+	{
+	  guint32 name_offset = GET_UINT32 (cache->buffer, dir_list_offset + 4 + 4 * i);
+
+	  g_hash_table_replace (cache->directories, cache->buffer + name_offset, GINT_TO_POINTER (i + 1));
+	}
     }
-  
-  return -1;
+
+  return GPOINTER_TO_INT (g_hash_table_lookup (cache->directories, directory)) - 1;
 }
 
 gint

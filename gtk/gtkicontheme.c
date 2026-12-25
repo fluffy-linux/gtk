@@ -196,6 +196,9 @@ struct _GtkIconThemePrivate
   glong last_stat_time;
   GList *dir_mtimes;
 
+  /* while the themes are loaded: which of search_path's folders exist */
+  gboolean *search_path_exists;
+
   gulong theme_changed_idle;
 };
 
@@ -324,6 +327,7 @@ typedef struct
   time_t mtime;
   GtkIconCache *cache;
   gboolean exists;
+  GHashTable *children; /* the names in a theme's folder that has no cache */
 } IconThemeDirMtime;
 
 static void         gtk_icon_theme_finalize   (GObject          *object);
@@ -759,6 +763,8 @@ free_dir_mtime (IconThemeDirMtime *dir_mtime)
 {
   if (dir_mtime->cache)
     _gtk_icon_cache_unref (dir_mtime->cache);
+  if (dir_mtime->children)
+    g_hash_table_destroy (dir_mtime->children);
 
   g_free (dir_mtime->dir);
   g_slice_free (IconThemeDirMtime, dir_mtime);
@@ -1123,6 +1129,62 @@ static const gchar builtin_hicolor_index[] =
 "Size=64\n"
 "Type=Threshold\n";
 
+/* A theme's folder @path on one place of the search path, with its icon
+ * cache or, without one, the names in it: an index.theme lists every
+ * folder that there could be (hicolor's: 649), and a program's part of
+ * the theme has a few of them.
+ */
+static IconThemeDirMtime *
+theme_dir_mtime_new (gchar *path)
+{
+  IconThemeDirMtime *dir_mtime;
+  GStatBuf stat_buf;
+  GDir *gdir;
+  const gchar *name;
+
+  dir_mtime = g_slice_new0 (IconThemeDirMtime);
+  dir_mtime->dir = path;
+
+  if (g_stat (path, &stat_buf) != 0 || !S_ISDIR (stat_buf.st_mode))
+    return dir_mtime;
+
+  dir_mtime->mtime = stat_buf.st_mtime;
+  dir_mtime->exists = TRUE;
+  /* This will return NULL if the cache doesn't exist or is outdated */
+  dir_mtime->cache = _gtk_icon_cache_new_for_path (path);
+
+  if (dir_mtime->cache == NULL)
+    {
+      dir_mtime->children = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+      gdir = g_dir_open (path, 0, NULL);
+      if (gdir != NULL)
+        {
+          while ((name = g_dir_read_name (gdir)))
+            g_hash_table_add (dir_mtime->children, g_strdup (name));
+          g_dir_close (gdir);
+        }
+    }
+
+  return dir_mtime;
+}
+
+/* Whether a theme's folder has @subdir ("16x16/apps", in @top, "16x16"),
+ * by its cache or, without one, may have it.
+ */
+static gboolean
+theme_dir_may_have (IconThemeDirMtime *dir_mtime,
+                    const gchar       *subdir,
+                    const gchar       *top)
+{
+  if (!dir_mtime->exists)
+    return FALSE;
+
+  if (dir_mtime->cache != NULL)
+    return _gtk_icon_cache_get_directory_index (dir_mtime->cache, subdir) >= 0;
+
+  return g_hash_table_contains (dir_mtime->children, top);
+}
+
 static void
 insert_theme (GtkIconTheme *icon_theme,
               const gchar  *theme_name)
@@ -1138,7 +1200,6 @@ insert_theme (GtkIconTheme *icon_theme,
   GKeyFile *theme_file;
   GError *error = NULL;
   IconThemeDirMtime *dir_mtime;
-  GStatBuf stat_buf;
   
   priv = icon_theme->priv;
 
@@ -1149,32 +1210,24 @@ insert_theme (GtkIconTheme *icon_theme,
         return;
     }
   
+  theme_file = NULL;
   for (i = 0; i < priv->search_path_len; i++)
     {
-      path = g_build_filename (priv->search_path[i],
-                               theme_name,
-                               NULL);
-      dir_mtime = g_slice_new (IconThemeDirMtime);
-      dir_mtime->cache = NULL;
-      dir_mtime->dir = path;
-      if (g_stat (path, &stat_buf) == 0 && S_ISDIR (stat_buf.st_mode)) {
-        dir_mtime->mtime = stat_buf.st_mtime;
-        dir_mtime->exists = TRUE;
-      } else {
-        dir_mtime->mtime = 0;
-        dir_mtime->exists = FALSE;
-      }
+      /* No theme is in a folder that isn't there; if it appears, load_themes()'s
+       * dir_mtime for it makes rescan_themes() notice.
+       */
+      if (!priv->search_path_exists[i])
+        continue;
 
+      dir_mtime = theme_dir_mtime_new (g_build_filename (priv->search_path[i],
+                                                         theme_name,
+                                                         NULL));
       priv->dir_mtimes = g_list_prepend (priv->dir_mtimes, dir_mtime);
-    }
 
-  theme_file = NULL;
-  for (i = 0; i < priv->search_path_len && !theme_file; i++)
-    {
-      path = g_build_filename (priv->search_path[i],
-                               theme_name,
-                               "index.theme",
-                               NULL);
+      if (theme_file || !dir_mtime->exists)
+        continue;
+
+      path = g_build_filename (dir_mtime->dir, "index.theme", NULL);
       if (g_file_test (path, G_FILE_TEST_IS_REGULAR)) 
         {
           theme_file = g_key_file_new ();
@@ -1369,6 +1422,10 @@ load_themes (GtkIconTheme *icon_theme)
   
   priv = icon_theme->priv;
 
+  priv->search_path_exists = g_new0 (gboolean, priv->search_path_len);
+  for (base = 0; base < priv->search_path_len; base++)
+    priv->search_path_exists[base] = g_file_test (priv->search_path[base], G_FILE_TEST_IS_DIR);
+
   if (priv->current_theme)
     insert_theme (icon_theme, priv->current_theme);
 
@@ -1390,15 +1447,16 @@ load_themes (GtkIconTheme *icon_theme)
     {
       dir = icon_theme->priv->search_path[base];
 
-      dir_mtime = g_slice_new (IconThemeDirMtime);
+      dir_mtime = g_slice_new0 (IconThemeDirMtime);
       priv->dir_mtimes = g_list_prepend (priv->dir_mtimes, dir_mtime);
       
       dir_mtime->dir = g_strdup (dir);
-      dir_mtime->mtime = 0;
-      dir_mtime->exists = FALSE;
-      dir_mtime->cache = NULL;
 
-      if (g_stat (dir, &stat_buf) != 0 || !S_ISDIR (stat_buf.st_mode))
+      /* (As insert_theme() saw it: one that has appeared since is noticed by
+       * rescan_themes().)
+       */
+      if (!priv->search_path_exists[base] ||
+          g_stat (dir, &stat_buf) != 0 || !S_ISDIR (stat_buf.st_mode))
         continue;
       dir_mtime->mtime = stat_buf.st_mtime;
       dir_mtime->exists = TRUE;
@@ -1416,6 +1474,7 @@ load_themes (GtkIconTheme *icon_theme)
 
       g_dir_close (gdir);
     }
+  g_clear_pointer (&priv->search_path_exists, g_free);
   priv->dir_mtimes = g_list_reverse (priv->dir_mtimes);
 
   for (d = priv->resource_paths; d; d = d->next)
@@ -3290,6 +3349,29 @@ scan_resources (GtkIconThemePrivate  *icon_theme,
   return g_hash_table_size (dir->icons) > 0;
 }
 
+/* Whether a program or GTK itself has icons of @subdir built in */
+static gboolean
+resources_have (GtkIconThemePrivate *priv,
+                const gchar         *subdir)
+{
+  GList *d;
+
+  for (d = priv->resource_paths; d; d = d->next)
+    {
+      gchar *path = g_build_filename (d->data, subdir, NULL);
+      gchar **children = g_resources_enumerate_children (path, 0, NULL);
+
+      g_free (path);
+      if (children)
+        {
+          g_strfreev (children);
+          return TRUE;
+        }
+    }
+
+  return FALSE;
+}
+
 static void
 theme_subdir_load (GtkIconTheme *icon_theme,
                    IconTheme    *theme,
@@ -3297,6 +3379,8 @@ theme_subdir_load (GtkIconTheme *icon_theme,
                    gchar        *subdir)
 {
   GList *d;
+  GList *first;
+  gchar *top;
   gchar *type_string;
   IconThemeDir *dir;
   IconThemeDirType type;
@@ -3312,12 +3396,28 @@ theme_subdir_load (GtkIconTheme *icon_theme,
   gint scale;
   gboolean has_icons;
 
+  /* What the index says of a folder that is nowhere needn't be read */
+  top = g_strndup (subdir, strcspn (subdir, "/"));
+  for (first = icon_theme->priv->dir_mtimes; first != NULL; first = first->next)
+    {
+      if (theme_dir_may_have (first->data, subdir, top))
+        break;
+    }
+  if (first == NULL &&
+      (strcmp (theme->name, FALLBACK_ICON_THEME) != 0 ||
+       !resources_have (icon_theme->priv, subdir)))
+    {
+      g_free (top);
+      return;
+    }
+
   size = g_key_file_get_integer (theme_file, subdir, "Size", &error);
   if (error)
     {
       g_error_free (error);
       g_warning ("Theme directory %s of theme %s has no size field\n", 
                  subdir, theme->name);
+      g_free (top);
       return;
     }
   
@@ -3363,24 +3463,17 @@ theme_subdir_load (GtkIconTheme *icon_theme,
   else
     scale = 1;
 
-  for (d = icon_theme->priv->dir_mtimes; d; d = d->next)
+  for (d = first; d; d = d->next)
     {
       dir_mtime = (IconThemeDirMtime *)d->data;
 
-      if (!dir_mtime->exists)
-        continue; /* directory doesn't exist */
+      if (!theme_dir_may_have (dir_mtime, subdir, top))
+        continue;
 
       full_dir = g_build_filename (dir_mtime->dir, subdir, NULL);
 
-      /* First, see if we have a cache for the directory */
       if (dir_mtime->cache != NULL || g_file_test (full_dir, G_FILE_TEST_IS_DIR))
         {
-          if (dir_mtime->cache == NULL)
-            {
-              /* This will return NULL if the cache doesn't exist or is outdated */
-              dir_mtime->cache = _gtk_icon_cache_new_for_path (dir_mtime->dir);
-            }
-
           dir = g_new0 (IconThemeDir, 1);
           dir->type = type;
           dir->is_resource = FALSE;
@@ -3414,6 +3507,7 @@ theme_subdir_load (GtkIconTheme *icon_theme,
       else
         g_free (full_dir);
     }
+  g_free (top);
 
   if (strcmp (theme->name, FALLBACK_ICON_THEME) == 0)
     { 

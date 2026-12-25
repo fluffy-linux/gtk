@@ -1,4 +1,5 @@
 #include <gtk/gtk.h>
+#include <glib/gstdio.h>
 
 #include <string.h>
 
@@ -786,6 +787,113 @@ test_nonsquare_symbolic (void)
   g_object_unref (info);
 }
 
+/* The file @name with @contents below @root, its folders made */
+static void
+make_file (const char *root,
+           const char *name,
+           const char *contents)
+{
+  char *path = g_build_filename (root, name, NULL);
+  char *folder = g_path_get_dirname (path);
+  GError *error = NULL;
+
+  g_assert_cmpint (g_mkdir_with_parents (folder, 0755), ==, 0);
+  g_file_set_contents (path, contents, -1, &error);
+  g_assert_no_error (error);
+
+  g_free (folder);
+  g_free (path);
+}
+
+static void
+remove_tree (const char *path)
+{
+  if (g_file_test (path, G_FILE_TEST_IS_DIR))
+    {
+      GDir *dir = g_dir_open (path, 0, NULL);
+      const char *name;
+
+      while ((name = g_dir_read_name (dir)))
+        {
+          char *child = g_build_filename (path, name, NULL);
+          remove_tree (child);
+          g_free (child);
+        }
+      g_dir_close (dir);
+    }
+  g_assert_cmpint (g_remove (path), ==, 0);
+}
+
+/* A theme in several places of the search path, each with some of the
+ * folders that its index lists, as where every program has a prefix of its
+ * own; one of the places appears later.
+ */
+static void
+test_places (void)
+{
+  const char *index =
+    "[Icon Theme]\n"
+    "Name=%s\n"
+    "%s"
+    "Directories=16x16/apps,22x22/apps,32x32/apps,48x48/apps\n"
+    "[16x16/apps]\nSize=16\n"
+    "[22x22/apps]\nSize=22\n"
+    "[32x32/apps]\nSize=32\n"
+    "[48x48/apps]\nSize=48\n";
+  char *root = g_dir_make_tmp ("icontheme-XXXXXX", NULL);
+  char *paths[] = { g_build_filename (root, "a", NULL), g_build_filename (root, "b", NULL), g_build_filename (root, "c", NULL) };
+  char *contents;
+  GtkIconTheme *theme;
+  GtkIconInfo *info;
+
+  contents = g_strdup_printf (index, "Second", "");
+  make_file (root, "b/Second/index.theme", contents);
+  g_free (contents);
+  contents = g_strdup_printf (index, "First", "Inherits=Second\n");
+  make_file (root, "a/First/index.theme", contents);
+  g_free (contents);
+  make_file (root, "a/First/16x16/apps/in-a.png", "");
+  make_file (root, "b/First/32x32/apps/in-b.png", "");
+  make_file (root, "b/First/48x48/places/a-folder-not-listed.png", "");
+  make_file (root, "b/First/64x64/apps/a-size-not-listed.png", "");
+  make_file (root, "a/Second/22x22/apps/inherited.png", "");
+  make_file (root, "a/Third/22x22/apps/of-no-theme-of-ours.png", "");
+  /* (hicolor's index is GTK's own here, and has 64x64/actions) */
+  make_file (root, "b/hicolor/64x64/actions/of-hicolor.png", "");
+
+  theme = gtk_icon_theme_new ();
+  gtk_icon_theme_set_search_path (theme, (const char **) paths, G_N_ELEMENTS (paths));
+  gtk_icon_theme_set_custom_theme (theme, "First");
+
+  g_assert_true (gtk_icon_theme_has_icon (theme, "in-a"));
+  g_assert_true (gtk_icon_theme_has_icon (theme, "in-b"));
+  g_assert_true (gtk_icon_theme_has_icon (theme, "inherited"));
+  g_assert_false (gtk_icon_theme_has_icon (theme, "a-folder-not-listed"));
+  g_assert_false (gtk_icon_theme_has_icon (theme, "a-size-not-listed"));
+  g_assert_false (gtk_icon_theme_has_icon (theme, "of-no-theme-of-ours"));
+  g_assert_true (gtk_icon_theme_has_icon (theme, "of-hicolor"));
+  g_assert_false (gtk_icon_theme_has_icon (theme, "in-c"));
+  g_assert_false (gtk_icon_theme_rescan_if_needed (theme));
+
+  info = gtk_icon_theme_lookup_icon (theme, "in-b", 32, 0);
+  g_assert_nonnull (info);
+  g_assert_true (g_str_has_suffix (gtk_icon_info_get_filename (info), "/b/First/32x32/apps/in-b.png"));
+  g_object_unref (info);
+
+  /* A place of the search path that wasn't there */
+  make_file (root, "c/First/48x48/apps/in-c.png", "");
+  g_assert_true (gtk_icon_theme_rescan_if_needed (theme));
+  g_assert_true (gtk_icon_theme_has_icon (theme, "in-c"));
+  g_assert_true (gtk_icon_theme_has_icon (theme, "in-a"));
+
+  g_object_unref (theme);
+  remove_tree (root);
+  g_free (paths[0]);
+  g_free (paths[1]);
+  g_free (paths[2]);
+  g_free (root);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -813,6 +921,7 @@ main (int argc, char *argv[])
   g_test_add_func ("/icontheme/async", test_async);
   g_test_add_func ("/icontheme/inherit", test_inherit);
   g_test_add_func ("/icontheme/nonsquare-symbolic", test_nonsquare_symbolic);
+  g_test_add_func ("/icontheme/places", test_places);
 
   return g_test_run();
 }
