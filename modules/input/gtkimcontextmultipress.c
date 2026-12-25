@@ -18,13 +18,20 @@
 #include "config.h"
 
 #include "gtkimcontextmultipress.h"
+#include <glob.h>
 #include <string.h>
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
 #include <gtk/gtkimmodule.h>
 
 #define AUTOMATIC_COMPOSE_TIMEOUT 1 /* seconds */
-#define CONFIGURATION_FILENAME MULTIPRESS_CONFDIR G_DIR_SEPARATOR_S "im-multipress.conf"
+
+/* The files with the characters of the keys.  A key gets those of the last
+ * file that has it.  The build can give another list, in which an element can
+ * have `*` for a component. */
+#ifndef MULTIPRESS_CONF_FILES
+#define MULTIPRESS_CONF_FILES MULTIPRESS_CONFDIR G_DIR_SEPARATOR_S "im-multipress.conf"
+#endif
 
 /* This contains rows of characters that can be entered by pressing
  * a particular key repeatedly.  Each row has one key (such as GDK_a),
@@ -44,7 +51,7 @@ static void im_context_multipress_class_init (GtkImContextMultipressClass *klass
 static void im_context_multipress_init (GtkImContextMultipress *self);
 static void im_context_multipress_finalize (GObject *obj);
 
-static void load_config (GtkImContextMultipress *self);
+static void load_config (GtkImContextMultipress *self, const gchar *filename);
 
 static gboolean vfunc_filter_keypress (GtkIMContext *context,
                                        GdkEventKey  *event);
@@ -123,9 +130,19 @@ im_context_multipress_class_init (GtkImContextMultipressClass *klass)
 static void
 im_context_multipress_init (GtkImContextMultipress *self)
 {
+  glob_t files;
+  gsize  i;
+
   self->key_sequences = g_hash_table_new_full (&g_direct_hash, &g_direct_equal,
                                                NULL, &key_sequence_free);
-  load_config (self);
+
+  if (glob (MULTIPRESS_CONF_FILES, GLOB_PATHS, NULL, &files) == 0)
+    {
+      for (i = 0; i < files.gl_pathc; ++i)
+        load_config (self, files.gl_pathv[i]);
+
+      globfree (&files);
+    }
 }
 
 static void
@@ -375,7 +392,7 @@ vfunc_get_preedit_string (GtkIMContext   *context,
  * with key/character-list pairs taken from the [keys] group of the file.
  */
 static void
-load_config (GtkImContextMultipress *self)
+load_config (GtkImContextMultipress *self, const gchar *filename)
 {
   GKeyFile *key_file;
   GError   *error = NULL;
@@ -385,11 +402,11 @@ load_config (GtkImContextMultipress *self)
 
   key_file = g_key_file_new ();
 
-  if (!g_key_file_load_from_file (key_file, CONFIGURATION_FILENAME,
+  if (!g_key_file_load_from_file (key_file, filename,
                                   G_KEY_FILE_NONE, &error))
     {
       g_warning ("Error while trying to open the %s configuration file: %s",
-                 CONFIGURATION_FILENAME, error->message);
+                 filename, error->message);
       g_error_free (error);
       g_key_file_free (key_file);
       return;
@@ -400,7 +417,7 @@ load_config (GtkImContextMultipress *self)
   if (error != NULL)
     {
       g_warning ("Error while trying to read the %s configuration file: %s",
-                 CONFIGURATION_FILENAME, error->message);
+                 filename, error->message);
       g_error_free (error);
       g_key_file_free (key_file);
       return;
@@ -417,7 +434,7 @@ load_config (GtkImContextMultipress *self)
         {
           g_warning ("Error while trying to read the %s configuration file: "
                      "invalid key name \"%s\"",
-                     CONFIGURATION_FILENAME, keys[i]);
+                     filename, keys[i]);
           continue;
         }
 
@@ -427,7 +444,7 @@ load_config (GtkImContextMultipress *self)
       if (error != NULL)
         {
           g_warning ("Error while trying to read the %s configuration file: %s",
-                     CONFIGURATION_FILENAME, error->message);
+                     filename, error->message);
           g_error_free (error);
           error = NULL;
           g_slice_free (KeySequence, seq);
