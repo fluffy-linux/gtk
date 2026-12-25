@@ -132,6 +132,7 @@ struct _GtkCssProviderPrivate
   GtkCssSelectorTree *tree;
   GResource *resource;
   gchar *path;
+  gchar *theme_resource; /* path of the built-in theme that is loaded */
 };
 
 enum {
@@ -830,6 +831,7 @@ gtk_css_provider_finalize (GObject *object)
     }
 
   g_free (priv->path);
+  g_free (priv->theme_resource);
 
   G_OBJECT_CLASS (gtk_css_provider_parent_class)->finalize (object);
 }
@@ -956,6 +958,8 @@ gtk_css_provider_reset (GtkCssProvider *css_provider)
       g_free (priv->path);
       priv->path = NULL;
     }
+
+  g_clear_pointer (&priv->theme_resource, g_free);
 
   g_hash_table_remove_all (priv->symbolic_colors);
   g_hash_table_remove_all (priv->keyframes);
@@ -2130,20 +2134,32 @@ _gtk_css_provider_load_named (GtkCssProvider *provider,
   g_return_if_fail (GTK_IS_CSS_PROVIDER (provider));
   g_return_if_fail (name != NULL);
 
-  gtk_css_provider_reset (provider);
-
-  /* try loading the resource for the theme. This is mostly meant for built-in
-   * themes.
-   */
   if (variant)
     resource_path = g_strdup_printf ("/org/gtk/libgtk/theme/%s/gtk-%s.css", name, variant);
   else
     resource_path = g_strdup_printf ("/org/gtk/libgtk/theme/%s/gtk.css", name);
 
+  /* A resource can't change, unlike a theme's files: the built-in theme that
+   * is loaded already isn't loaded again.  Every setting of the theme comes
+   * here, also one to the value that it has.
+   */
+  if (g_strcmp0 (resource_path, provider->priv->theme_resource) == 0)
+    {
+      g_free (resource_path);
+      return;
+    }
+
+  gtk_css_provider_reset (provider);
+
+  /* try loading the resource for the theme. This is mostly meant for built-in
+   * themes.
+   */
   if (g_resources_get_info (resource_path, 0, NULL, NULL, NULL))
     {
       gtk_css_provider_load_from_resource (provider, resource_path);
-      g_free (resource_path);
+
+      /* Only set this after load, as load_from_resource will clear it */
+      provider->priv->theme_resource = resource_path;
       return;
     }
   g_free (resource_path);
