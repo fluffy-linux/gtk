@@ -4144,6 +4144,7 @@ gtk_menu_motion_notify (GtkWidget      *widget,
           send_event->crossing.y = event->y;
           send_event->crossing.state = event->state;
           gdk_event_set_device (send_event, gdk_event_get_device ((GdkEvent *) event));
+          gdk_event_set_source_device (send_event, gdk_event_get_source_device ((GdkEvent *) event));
 
           /* We send the event to 'widget', the currently active menu,
            * instead of 'menu', the menu that the pointer is in. This
