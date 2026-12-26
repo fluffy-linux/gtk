@@ -1158,6 +1158,90 @@ test_multitouch_interaction (void)
   gtk_widget_destroy (A);
 }
 
+static gboolean
+presses_cb (GtkWidget      *widget,
+            GdkEventButton *event,
+            GString        *str)
+{
+  g_string_append (str, event->type == GDK_BUTTON_PRESS ? "press " :
+                        event->type == GDK_2BUTTON_PRESS ? "double " : "? ");
+  g_assert_cmpuint (event->button, ==, GDK_BUTTON_PRIMARY);
+
+  return FALSE;
+}
+
+static void
+tap (GtkWidget *widget,
+     guint32    time,
+     gdouble    x,
+     gdouble    y)
+{
+  static guint sequence;
+  GdkSeat *seat = gdk_display_get_default_seat (gtk_widget_get_display (widget));
+  GdkEvent *ev;
+  int i;
+
+  sequence++;
+  for (i = 0; i < 2; i++)
+    {
+      ev = gdk_event_new (i == 0 ? GDK_TOUCH_BEGIN : GDK_TOUCH_END);
+      ev->any.window = g_object_ref (gtk_widget_get_window (widget));
+      ev->touch.time = time + i * 50;
+      ev->touch.x = ev->touch.x_root = x;
+      ev->touch.y = ev->touch.y_root = y;
+      ev->touch.sequence = GUINT_TO_POINTER (sequence);
+      ev->touch.emulating_pointer = TRUE;
+      gdk_event_set_device (ev, gdk_seat_get_pointer (seat));
+      gtk_main_do_event (ev);
+      gdk_event_free (ev);
+    }
+}
+
+/* Two quick touches on one place are a double click for a widget that knows only button presses, and for its parents. */
+static void
+test_double_tap (void)
+{
+  GtkWidget *window, *outer, *inner;
+  GString *str = g_string_new (""), *outer_str = g_string_new ("");
+
+  window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  outer = gtk_event_box_new ();
+  inner = gtk_event_box_new ();
+  gtk_container_add (GTK_CONTAINER (window), outer);
+  gtk_container_add (GTK_CONTAINER (outer), inner);
+  g_object_set (gtk_widget_get_settings (window),
+                "gtk-double-click-time", 400,
+                "gtk-double-click-distance", 5,
+                NULL);
+  g_signal_connect (inner, "button-press-event", G_CALLBACK (presses_cb), str);
+  g_signal_connect (outer, "button-press-event", G_CALLBACK (presses_cb), outer_str);
+  gtk_widget_show_all (window);
+
+  /* A finger does not meet the same pixel; the third one begins anew. */
+  tap (inner, 10000, 50, 50);
+  tap (inner, 10200, 60, 45);
+  tap (inner, 10400, 60, 45);
+  g_assert_cmpstr (str->str, ==, "press press double press ");
+  g_assert_cmpstr (outer_str->str, ==, "press press double press ");
+  g_string_truncate (str, 0);
+
+  /* Too late */
+  tap (inner, 20000, 50, 50);
+  tap (inner, 20400, 50, 50);
+  g_assert_cmpstr (str->str, ==, "press press ");
+  g_string_truncate (str, 0);
+
+  /* Too far */
+  tap (inner, 30000, 50, 50);
+  tap (inner, 30200, 75, 50);
+  tap (inner, 30400, 75, 75);
+  g_assert_cmpstr (str->str, ==, "press press press ");
+
+  g_string_free (str, TRUE);
+  g_string_free (outer_str, TRUE);
+  gtk_widget_destroy (window);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -1177,6 +1261,7 @@ main (int argc, char *argv[])
   g_test_add_func ("/gestures/multitouch/gesture-single", test_multitouch_on_single);
   g_test_add_func ("/gestures/multitouch/multitouch-activation", test_multitouch_activation);
   g_test_add_func ("/gestures/multitouch/interaction", test_multitouch_interaction);
+  g_test_add_func ("/gestures/touch/double-tap", test_double_tap);
 
   return g_test_run ();
 }

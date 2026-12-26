@@ -7272,6 +7272,44 @@ gtk_widget_real_focus_out_event (GtkWidget     *widget,
   return FALSE;
 }
 
+/* Whether this touch is the second of two quick ones on one place.  GDK finds
+ * those itself among button presses; but a touch that becomes a press only in
+ * gtk_widget_real_touch_event() has never been one there.
+ */
+static gboolean
+touch_is_double_click (GtkWidget     *widget,
+                       GdkEventTouch *event)
+{
+  static GdkEventSequence *sequence;
+  static guint32 time;
+  static gdouble x, y;
+  static gboolean is_double;
+  gint double_click_time, double_click_distance;
+
+  /* One touch comes here for each widget that it is propagated to. */
+  if (event->sequence == sequence && event->time == time)
+    return is_double;
+
+  g_object_get (gtk_widget_get_settings (widget),
+                "gtk-double-click-time", &double_click_time,
+                "gtk-double-click-distance", &double_click_distance,
+                NULL);
+
+  /* That distance is a mouse's, 5 pixels; a finger is not so exact. */
+  double_click_distance = MAX (double_click_distance, 24);
+
+  is_double = !is_double &&
+              event->time - time < (guint32) double_click_time &&
+              ABS (event->x_root - x) <= double_click_distance &&
+              ABS (event->y_root - y) <= double_click_distance;
+  sequence = event->sequence;
+  time = event->time;
+  x = event->x_root;
+  y = event->y_root;
+
+  return is_double;
+}
+
 static gboolean
 gtk_widget_real_touch_event (GtkWidget     *widget,
                              GdkEventTouch *event)
@@ -7344,6 +7382,17 @@ gtk_widget_real_touch_event (GtkWidget     *widget,
         bevent->button.state |= GDK_BUTTON1_MASK;
 
       g_signal_emit (widget, widget_signals[signum], 0, bevent, &return_val);
+
+      if (event->type == GDK_TOUCH_BEGIN &&
+          touch_is_double_click (widget, event) &&
+          gtk_widget_get_realized (widget))
+        {
+          gboolean handled = FALSE;
+
+          bevent->type = GDK_2BUTTON_PRESS;
+          g_signal_emit (widget, widget_signals[signum], 0, bevent, &handled);
+          return_val |= handled;
+        }
 
       gdk_event_free (bevent);
     }
