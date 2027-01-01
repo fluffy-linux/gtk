@@ -383,7 +383,6 @@ gtk_sources = files(
   'gtkwin32draw.c',
   'gtkwin32theme.c',
   'gdkpixbufutils.c',
-  'language-names.c',
   'script-names.c',
 )
 

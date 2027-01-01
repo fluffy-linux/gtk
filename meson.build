@@ -439,7 +439,6 @@ atk_dep        = dependency('atk', version: atk_req,
 # find deps properly with CMake again
 harfbuzz_dep   = dependency('harfbuzz', version: '>= 0.9', required: false)
 xkbdep         = dependency('xkbcommon', version: xkbcommon_req, required: wayland_enabled)
-iso_codes_dep  = dependency('iso-codes', required: false)
 
 fontconfig_dep = [] # only used in x11 backend
 atkbridge_dep  = [] # only used in x11 backend
@@ -474,12 +473,6 @@ if tracker3_enabled
   else
     error('Tracker3 not found, but was explicitly requested.')
   endif
-endif
-
-if iso_codes_dep.found()
-  cdata.set_quoted('ISO_CODES_PREFIX', iso_codes_dep.get_variable(pkgconfig: 'prefix'))
-else
-  cdata.set_quoted('ISO_CODES_PREFIX', get_option('prefix'))
 endif
 
 backend_immodules = []

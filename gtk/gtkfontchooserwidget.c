@@ -69,7 +69,6 @@
 #include <hb-ft.h>
 #include <freetype/freetype.h>
 #include <freetype/ftmm.h>
-#include "language-names.h"
 #include "script-names.h"
 #elif defined (HAVE_FONT_FEATURES)
 #include <hb-ot.h>
