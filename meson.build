@@ -885,10 +885,6 @@ gdk_packages = ' '.join([ pango_pkgname, pango_req,
                        'pangocairo', pango_req,
                        'gdk-pixbuf-2.0', gdk_pixbuf_req ])
 
-if broadway_enabled
-  gdk_packages += ' zlib'
-endif
-
 cairo_packages = ''
 
 if cairo_pkg_found
