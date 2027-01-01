@@ -286,6 +286,9 @@ init_gl (GtkInspectorGeneral *gen)
       Display *dpy = GDK_DISPLAY_XDISPLAY (display);
       int error_base, event_base;
       gchar *version;
+      if (!epoxy_has_glx (dpy))
+        return;
+
       if (!glXQueryExtension (dpy, &error_base, &event_base))
         return;
 
@@ -312,6 +315,10 @@ init_gl (GtkInspectorGeneral *gen)
       EGLDisplay dpy;
       EGLint major, minor;
       gchar *version;
+
+      /* Without libEGL, libepoxy ends the program at the first call of EGL. */
+      if (!epoxy_has_egl ())
+        return;
 
       dpy = wayland_get_display (gdk_wayland_display_get_wl_display (display));
 

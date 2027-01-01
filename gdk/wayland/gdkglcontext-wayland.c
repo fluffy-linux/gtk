@@ -320,6 +320,10 @@ gdk_wayland_display_init_gl (GdkDisplay *display,
   if (display_wayland->have_egl)
     return TRUE;
 
+  /* Without libEGL, libepoxy ends the program at the first call of EGL. */
+  if (!epoxy_has_egl ())
+    return FALSE;
+
   dpy = gdk_wayland_get_display (display_wayland);
 
   if (dpy == NULL)
