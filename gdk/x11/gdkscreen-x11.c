@@ -34,10 +34,6 @@
 
 #include <X11/Xatom.h>
 
-#ifdef HAVE_XFREE_XINERAMA
-#include <X11/extensions/Xinerama.h>
-#endif
-
 #ifdef HAVE_RANDR
 #include <X11/extensions/Xrandr.h>
 #endif
@@ -1260,57 +1256,58 @@ _gdk_x11_screen_get_edge_monitors (GdkScreen *screen,
                                    gint      *left,
                                    gint      *right)
 {
-#ifdef HAVE_XFREE_XINERAMA
+#ifdef HAVE_RANDR15
   GdkX11Screen *x11_screen = GDK_X11_SCREEN (screen);
   gint          top_most_pos = x11_screen->height;
   gint          left_most_pos = x11_screen->width;
   gint          bottom_most_pos = 0;
   gint          right_most_pos = 0;
   gint          i;
-  XineramaScreenInfo *x_monitors;
+  XRRMonitorInfo *x_monitors;
   int x_n_monitors;
 #endif
 
   *top = *bottom = *left = *right = -1;
 
-#ifdef HAVE_XFREE_XINERAMA
-  if (!XineramaIsActive (x11_screen->xdisplay))
+#ifdef HAVE_RANDR15
+  if (!GDK_X11_DISPLAY (gdk_screen_get_display (screen))->have_randr15)
     return;
 
-  x_monitors = XineramaQueryScreens (x11_screen->xdisplay, &x_n_monitors);
-  if (x_n_monitors <= 0 || x_monitors == NULL)
-    {
-      if (x_monitors)
-        XFree (x_monitors);
-
-      return;
-    }
+  /* _NET_WM_FULLSCREEN_MONITORS counts monitors as Xinerama does.  The X
+   * server answers both questions from one list, in the same order.
+   */
+  x_monitors = XRRGetMonitors (x11_screen->xdisplay,
+                               x11_screen->xroot_window,
+                               True,
+                               &x_n_monitors);
+  if (x_monitors == NULL)
+    return;
 
   for (i = 0; i < x_n_monitors; i++)
     {
-      if (left && left_most_pos > x_monitors[i].x_org)
+      if (left && left_most_pos > x_monitors[i].x)
 	{
-	  left_most_pos = x_monitors[i].x_org;
+	  left_most_pos = x_monitors[i].x;
 	  *left = i;
 	}
-      if (right && right_most_pos < x_monitors[i].x_org + x_monitors[i].width)
+      if (right && right_most_pos < x_monitors[i].x + x_monitors[i].width)
 	{
-	  right_most_pos = x_monitors[i].x_org + x_monitors[i].width;
+	  right_most_pos = x_monitors[i].x + x_monitors[i].width;
 	  *right = i;
 	}
-      if (top && top_most_pos > x_monitors[i].y_org)
+      if (top && top_most_pos > x_monitors[i].y)
 	{
-	  top_most_pos = x_monitors[i].y_org;
+	  top_most_pos = x_monitors[i].y;
 	  *top = i;
 	}
-      if (bottom && bottom_most_pos < x_monitors[i].y_org + x_monitors[i].height)
+      if (bottom && bottom_most_pos < x_monitors[i].y + x_monitors[i].height)
 	{
-	  bottom_most_pos = x_monitors[i].y_org + x_monitors[i].height;
+	  bottom_most_pos = x_monitors[i].y + x_monitors[i].height;
 	  *bottom = i;
 	}
     }
 
-  XFree (x_monitors);
+  XRRFreeMonitors (x_monitors);
 #endif
 }
 

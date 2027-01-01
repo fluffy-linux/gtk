@@ -620,20 +620,6 @@ if x11_enabled
     cdata.set('XINPUT_2_4', 1)
   endif
 
-
-  enable_xinerama = get_option('xinerama')
-  if enable_xinerama != 'no'
-    want_xinerama = enable_xinerama == 'yes'
-    xinerama_dep = dependency('xinerama', required: want_xinerama)
-    if xinerama_dep.found() and cc.has_header_symbol('X11/extensions/Xinerama.h', 'XineramaQueryExtension', dependencies: xinerama_dep)
-      cdata.set('HAVE_XFREE_XINERAMA', 1)
-      cdata.set('HAVE_XINERAMA', 1)
-      x11_pkgs += ['xinerama']
-    endif
-  else
-    xinerama_dep = []
-  endif
-
   cdata.set('HAVE_RANDR', xrandr_dep.found() ? 1 : false)
   cdata.set('HAVE_RANDR15', xrandr15_dep.found() ? 1 : false)
 endif
